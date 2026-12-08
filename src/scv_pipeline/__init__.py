@@ -1,9 +1,9 @@
-from .facade import ColonyAnalysisPipeline, PipelineConfig, PipelineResult
+from .facade import BacterialPetriAnalysisPipeline, PipelineConfig, PipelineResult
 
 __version__ = "0.1.0"
 
 __all__ = [
-    "ColonyAnalysisPipeline",
+    "BacterialPetriAnalysisPipeline",
     "PipelineConfig",
     "PipelineResult",
     "__version__",
