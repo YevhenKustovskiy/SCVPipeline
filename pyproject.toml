@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scv-pipeline"
+version = "0.1.0"
+description = "Colony and disk diffusion analysis pipeline using YOLO26, SAHI, and ImageJ/FIJI scale metadata."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "AGPL-3.0-or-later" }
+authors = [
+  { name = "Yevhen Kustovskiy" }
+]
+dependencies = [
+  "ultralytics>=8.3.0",
+  "huggingface-hub>=0.24.0",
+  "opencv-python>=4.9.0",
+  "pandas>=2.0.0",
+  "numpy>=1.26.0",
+  "tifffile>=2024.1.0",
+  "pillow>=10.0.0",
+  "sahi>=0.11.15",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+  "ruff>=0.6.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
