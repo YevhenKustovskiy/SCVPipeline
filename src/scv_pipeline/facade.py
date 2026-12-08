@@ -1,0 +1,211 @@
+from dataclasses import dataclass, field
+from pathlib import Path
+import shutil
+import zipfile
+import cv2
+import pandas as pd
+
+from .deps import ensure_dependencies
+from .hf_loader import DEFAULT_REPOS, load_model_bundle, load_yolo, resolve_hf_token
+from .inference import run_downstream_on_region, parse_ultralytics_detections
+from .metrics import build_detection_rows, export_detection_csvs
+from .scale_metadata import extract_imagej_scale
+from .viz import render_dish_visualizations
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
+
+
+@dataclass
+class PipelineConfig:
+    zip_path: str | Path
+    results_dir: str | Path = "/content/results"
+    extract_dir: str | Path = "/content/extracted_images"
+    mode: str = "agar_dilution"  # "agar_dilution" | "agar_diffusion"
+    petri_pad_px: int = 20
+    petri_conf: float = 0.25
+    target_conf: float = 0.25
+    iou_threshold: float = 0.45
+    img_size: int = 1024
+    slice_height: int = 640
+    slice_width: int = 640
+    overlap_height_ratio: float = 0.2
+    overlap_width_ratio: float = 0.2
+    sahi_postprocess_type: str = "GREEDYNMM"
+    sahi_postprocess_match_metric: str = "IOS"
+    sahi_postprocess_match_threshold: float = 0.5
+    hf_token: str | None = None
+    repos: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_REPOS))
+    preferred_files: dict[str, str] = field(default_factory=dict)
+    auto_install_deps: bool = True
+
+
+@dataclass
+class PipelineResult:
+    results_dir: Path
+    image_summaries: pd.DataFrame
+    all_detections: pd.DataFrame
+
+
+class BacterialPetriAnalysisPipeline:
+    def __init__(self, config: PipelineConfig):
+        self.config = config
+        if config.auto_install_deps:
+            ensure_dependencies()
+
+        token = resolve_hf_token(config.hf_token)
+        weights = load_model_bundle(
+            repos=config.repos,
+            preferred_files=config.preferred_files,
+            token=token,
+        )
+        self.petri_model = load_yolo(weights["petri_dish"])
+        self.disk_diffusion_model = load_yolo(weights["disk_diffusion"])
+        self.colonies_weights_path = weights["colonies"]
+        self._sahi_colonies_model = None
+
+    def _get_sahi_colonies_model(self):
+        if self._sahi_colonies_model is None:
+            import torch
+            from sahi import AutoDetectionModel
+
+            device = "cuda:0" if torch.cuda.is_available() else "cpu"
+            self._sahi_colonies_model = AutoDetectionModel.from_pretrained(
+                model_type="ultralytics",
+                model_path=str(self.colonies_weights_path),
+                confidence_threshold=self.config.target_conf,
+                device=device,
+            )
+        return self._sahi_colonies_model
+
+    def _extract_images(self) -> list[Path]:
+        zip_path = Path(self.config.zip_path)
+        extract_dir = Path(self.config.extract_dir)
+        if not zip_path.exists():
+            raise FileNotFoundError(f"Zip file not found: {zip_path}")
+
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir)
+        extract_dir.mkdir(parents=True, exist_ok=True)
+
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(extract_dir)
+
+        files = sorted(
+            p for p in extract_dir.rglob("*")
+            if p.is_file() and not p.name.startswith("._") and p.suffix.lower() in IMAGE_EXTS
+        )
+        if not files:
+            raise ValueError(f"No valid images found inside {zip_path}")
+        return files
+
+    def run(self) -> PipelineResult:
+        mode = self.config.mode.strip().lower()
+        if mode not in {"agar_dilution", "agar_diffusion"}:
+            raise ValueError(f"Unsupported mode '{self.config.mode}'.")
+
+        results_dir = Path(self.config.results_dir)
+        results_dir.mkdir(parents=True, exist_ok=True)
+        image_files = self._extract_images()
+
+        all_rows: list[dict] = []
+        summary_rows: list[dict] = []
+
+        for img_path in image_files:
+            img_bgr = cv2.imread(str(img_path))
+            if img_bgr is None:
+                continue
+
+            full_h, full_w = img_bgr.shape[:2]
+            img_out_dir = results_dir / img_path.stem
+            img_out_dir.mkdir(parents=True, exist_ok=True)
+
+            scale_val, unit_label, scale_note = extract_imagej_scale(img_path)
+
+            petri_res = self.petri_model.predict(
+                source=img_bgr,
+                conf=self.config.petri_conf,
+                iou=self.config.iou_threshold,
+                imgsz=self.config.img_size,
+                verbose=False,
+            )[0]
+            petri_dets = parse_ultralytics_detections(petri_res, "petri_dish", full_w, full_h)
+
+            all_target_dets = []
+            dish_regions = []
+            sahi_model = self._get_sahi_colonies_model() if mode == "agar_dilution" else None
+
+            if petri_dets:
+                for dish_idx, dish in enumerate(petri_dets, start=1):
+                    x0 = max(0, dish["bbox_x1"] - self.config.petri_pad_px)
+                    y0 = max(0, dish["bbox_y1"] - self.config.petri_pad_px)
+                    x1 = min(full_w, dish["bbox_x2"] + self.config.petri_pad_px)
+                    y1 = min(full_h, dish["bbox_y2"] + self.config.petri_pad_px)
+                    if x1 <= x0 or y1 <= y0:
+                        continue
+
+                    crop_bgr = img_bgr[y0:y1, x0:x1]
+                    dish_dets = run_downstream_on_region(
+                        region_bgr=crop_bgr,
+                        mode_str=mode,
+                        full_w=full_w,
+                        full_h=full_h,
+                        offset_x=x0,
+                        offset_y=y0,
+                        scale_val=scale_val,
+                        unit_label=unit_label,
+                        config=self.config,
+                        sahi_colonies_model=sahi_model,
+                        disk_diffusion_model=self.disk_diffusion_model,
+                    )
+                    for det in dish_dets:
+                        det["petri_dish_id"] = dish_idx
+                    all_target_dets.extend(dish_dets)
+                    dish_regions.append((f"{img_path.stem}_dish{dish_idx}", crop_bgr, x0, y0, dish_dets))
+            else:
+                full_dets = run_downstream_on_region(
+                    region_bgr=img_bgr,
+                    mode_str=mode,
+                    full_w=full_w,
+                    full_h=full_h,
+                    offset_x=0,
+                    offset_y=0,
+                    scale_val=scale_val,
+                    unit_label=unit_label,
+                    config=self.config,
+                    sahi_colonies_model=sahi_model,
+                    disk_diffusion_model=self.disk_diffusion_model,
+                )
+                for det in full_dets:
+                    det["petri_dish_id"] = None
+                all_target_dets.extend(full_dets)
+                dish_regions.append((f"{img_path.stem}_no_dish_fallback", img_bgr, 0, 0, full_dets))
+
+            for prefix, crop_bgr, ox, oy, region_dets in dish_regions:
+                render_dish_visualizations(crop_bgr, ox, oy, region_dets, img_out_dir, prefix)
+
+            img_rows = build_detection_rows(
+                image_name=img_path.name,
+                mode=mode,
+                petri_dets=petri_dets,
+                target_dets=all_target_dets,
+                scale_val=scale_val,
+                unit_label=unit_label,
+                scale_note=scale_note,
+            )
+            export_detection_csvs(img_rows, img_out_dir)
+            all_rows.extend(img_rows)
+
+            summary_rows.append({
+                "image": img_path.name,
+                "mode": mode,
+                "scale_source": scale_note,
+                "petri_dishes": len(petri_dets),
+                "target_objects": len(all_target_dets),
+                "output_dir": str(img_out_dir),
+            })
+
+        return PipelineResult(
+            results_dir=results_dir,
+            image_summaries=pd.DataFrame(summary_rows),
+            all_detections=pd.DataFrame(all_rows),
+        )
