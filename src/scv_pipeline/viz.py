@@ -22,14 +22,18 @@ def render_dish_visualizations(
     masks_img = crop_bgr.copy()
     combined_img = crop_bgr.copy()
 
-    palette = [
-        (0, 220, 0),
-        (255, 140, 0),
-        (0, 180, 255),
-        (220, 0, 220),
-        (255, 255, 0),
-        (0, 255, 255),
+    OKABE_ITO_RGB = [
+        (230, 159, 0),    # Orange
+        (86, 180, 233),   # Sky Blue
+        (0, 158, 115),    # Bluish Green
+        (240, 228, 66),   # Yellow
+        (0, 114, 178),    # Blue
+        (213, 94, 0),     # Vermilion
+        (204, 121, 167),  # Reddish Purple
     ]
+
+    # Convert RGB -> BGR for OpenCV drawing functions
+    palette = [(b, g, r) for (r, g, b) in OKABE_ITO_RGB]
 
     overlay_masks = np.zeros_like(crop_bgr, dtype=np.uint8)
     overlay_combined = np.zeros_like(crop_bgr, dtype=np.uint8)
