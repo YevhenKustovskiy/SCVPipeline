@@ -79,7 +79,8 @@ def _resolve_color(
     cmap_name: str,
 ) -> tuple[int, int, int]:
     if kind == "class":
-        return OKABE_ITO_BGR[int(det["class_id"]) % len(OKABE_ITO_BGR)]
+        class_idx = int(det.get("class_id") or 0)
+        return OKABE_ITO_BGR[class_idx % len(OKABE_ITO_BGR)]
     if kind == "confidence":
         conf = float(det.get("confidence", 0.0))
         return _sample_cmap_bgr(cmap_name, conf)
@@ -107,9 +108,12 @@ def _draw_compact_label(
     outline_thickness: int,
 ) -> None:
     font = cv2.FONT_HERSHEY_SIMPLEX
-    (_, text_h), _ = cv2.getTextSize(text, font, font_scale, text_thickness)
-    tx = int(np.clip(x, 2, max(2, img.shape[1] - 10)))
-    ty = int(np.clip(y, text_h + 4, max(text_h + 4, img.shape[0] - 4)))
+    (text_w, text_h), _ = cv2.getTextSize(text, font, font_scale, text_thickness)
+    max_x = max(2, img.shape[1] - text_w - 4)
+    min_y = text_h + 4
+    max_y = max(min_y, img.shape[0] - 4)
+    tx = int(np.clip(x, 2, max_x))
+    ty = int(np.clip(y, min_y, max_y))
     cv2.putText(img, text, (tx, ty), font, font_scale, (0, 0, 0), outline_thickness, cv2.LINE_AA)
     cv2.putText(img, text, (tx, ty), font, font_scale, color, text_thickness, cv2.LINE_AA)
 
