@@ -139,11 +139,11 @@ def _build_bottom_legend_bgr(
         return None
 
     dpi = 150
-    bar_h_px = int(np.clip(width_px * 0.065, 56, 110))
+    bar_h_px = int(np.clip(width_px * 0.08, 84, 150))
     fig_w = max(width_px / dpi, 3.0)
-    fig_h = max(bar_h_px / dpi, 0.45)
+    fig_h = max(bar_h_px / dpi, 0.65)
 
-    fig = Figure(figsize=(fig_w, fig_h), dpi=dpi, facecolor="#141414")
+    fig = Figure(figsize=(fig_w, fig_h), dpi=dpi, facecolor="#FFFFFF")
     canvas = FigureCanvasAgg(fig)
 
     if kind == "class":
@@ -159,15 +159,15 @@ def _build_bottom_legend_bgr(
                 cnt, r, g, b = seen[key]
                 seen[key] = (cnt + 1, r, g, b)
 
-        ax = fig.add_axes([0.02, 0.1, 0.96, 0.8])
-        ax.set_facecolor("#141414")
+        ax = fig.add_axes([0.03, 0.08, 0.94, 0.84])
+        ax.set_facecolor("#FFFFFF")
         ax.axis("off")
 
         patches = [
             Patch(
                 facecolor=(r, g, b),
-                edgecolor="white",
-                linewidth=0.6,
+                edgecolor="#111111",
+                linewidth=0.8,
                 label=f"{_short_class_label(cname)} ({cname}, n={cnt})",
             )
             for (_, cname), (cnt, r, g, b) in seen.items()
@@ -178,15 +178,15 @@ def _build_bottom_legend_bgr(
             loc="center",
             ncol=ncols,
             frameon=False,
-            fontsize=max(6.5, min(9.5, fig_w * 1.1)),
-            handlelength=1.2,
-            columnspacing=1.2,
+            fontsize=9.5,
+            handlelength=1.4,
+            columnspacing=1.4,
         )
         for text in leg.get_texts():
-            text.set_color("#F2F2F2")
+            text.set_color("#111111")
 
     elif kind in {"confidence", "spatial"}:
-        ax = fig.add_axes([0.08, 0.42, 0.84, 0.28])
+        ax = fig.add_axes([0.08, 0.56, 0.84, 0.18])
         cmap = matplotlib.colormaps.get_cmap(cmap_name)
         if kind == "confidence":
             vals = [float(d.get("confidence", 0.0)) for d in detections]
@@ -200,9 +200,9 @@ def _build_bottom_legend_bgr(
 
         sm = ScalarMappable(norm=Normalize(vmin=vmin, vmax=vmax), cmap=cmap)
         cbar = fig.colorbar(sm, cax=ax, orientation="horizontal")
-        cbar.set_label(label, color="#F2F2F2", fontsize=max(7.0, min(9.5, fig_w * 1.1)))
-        cbar.ax.tick_params(colors="#F2F2F2", labelsize=max(6.5, min(8.5, fig_w * 1.0)))
-        cbar.outline.set_edgecolor("#666666")
+        cbar.set_label(label, color="#111111", fontsize=9.5, labelpad=4)
+        cbar.ax.tick_params(colors="#111111", labelsize=8.5)
+        cbar.outline.set_edgecolor("#333333")
     else:
         return None
 
