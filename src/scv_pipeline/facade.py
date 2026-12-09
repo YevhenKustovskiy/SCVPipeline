@@ -25,7 +25,7 @@ class PipelineConfig:
     petri_conf: float = 0.25
     target_conf: float = 0.25
     iou_threshold: float = 0.45
-    img_size: int = 1024
+    img_size: int = 640
     slice_height: int = 640
     slice_width: int = 640
     overlap_height_ratio: float = 0.2
@@ -33,6 +33,9 @@ class PipelineConfig:
     sahi_postprocess_type: str = "GREEDYNMM"
     sahi_postprocess_match_metric: str = "IOS"
     sahi_postprocess_match_threshold: float = 0.5
+    viz_kind: str = "class"  # "class" | "confidence" | "spatial" | "unique"
+    show_labels: bool = True
+    viz_cmap: str = "viridis"
     hf_token: str | None = None
     repos: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_REPOS))
     preferred_files: dict[str, str] = field(default_factory=dict)
@@ -181,7 +184,17 @@ class BacterialPetriAnalysisPipeline:
                 dish_regions.append((f"{img_path.stem}_no_dish_fallback", img_bgr, 0, 0, full_dets))
 
             for prefix, crop_bgr, ox, oy, region_dets in dish_regions:
-                render_dish_visualizations(crop_bgr, ox, oy, region_dets, img_out_dir, prefix)
+                render_dish_visualizations(
+                    crop_bgr,
+                    ox,
+                    oy,
+                    region_dets,
+                    img_out_dir,
+                    prefix,
+                    kind=self.config.viz_kind,
+                    show_labels=self.config.show_labels,
+                    cmap=self.config.viz_cmap,
+                )
 
             img_rows = build_detection_rows(
                 image_name=img_path.name,
