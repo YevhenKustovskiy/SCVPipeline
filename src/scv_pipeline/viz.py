@@ -134,80 +134,92 @@ def _build_bottom_legend_bgr(
     kind: str,
     cmap_name: str,
 ) -> np.ndarray | None:
-    """Render a compact horizontal Matplotlib legend bar matching width_px."""
+    """Render a horizontal Matplotlib legend bar matching width_px with Arial/sans-serif."""
     if kind == "unique" or not detections:
         return None
 
     dpi = 150
-    bar_h_px = int(np.clip(width_px * 0.08, 84, 150))
+    bar_h_px = int(np.clip(width_px * 0.11, 120, 220))
     fig_w = max(width_px / dpi, 3.0)
-    fig_h = max(bar_h_px / dpi, 0.65)
+    fig_h = max(bar_h_px / dpi, 0.85)
 
-    fig = Figure(figsize=(fig_w, fig_h), dpi=dpi, facecolor="#FFFFFF")
-    canvas = FigureCanvasAgg(fig)
+    scale = max(0.75, width_px / 1200.0)
+    label_fs = float(np.clip(11.0 * scale, 10.0, 22.0))
+    tick_fs = float(np.clip(9.5 * scale, 9.0, 18.0))
 
-    if kind == "class":
-        seen: dict[tuple[int, str], tuple[int, float, float, float]] = {}
-        for det in detections:
-            cid = int(det.get("class_id") or 0)
-            cname = str(det.get("class_name") or f"class_{cid}")
-            key = (cid, cname)
-            if key not in seen:
-                bgr = OKABE_ITO_BGR[cid % len(OKABE_ITO_BGR)]
-                seen[key] = (1, *_bgr_to_rgb01(bgr))
-            else:
-                cnt, r, g, b = seen[key]
-                seen[key] = (cnt + 1, r, g, b)
+    legend_rc = {
+        "font.family": "sans-serif",
+        "font.sans-serif": ["Arial", "Liberation Sans", "DejaVu Sans"],
+    }
 
-        ax = fig.add_axes([0.03, 0.08, 0.94, 0.84])
-        ax.set_facecolor("#FFFFFF")
-        ax.axis("off")
+    with matplotlib.rc_context(legend_rc):
+        fig = Figure(figsize=(fig_w, fig_h), dpi=dpi, facecolor="#FFFFFF")
+        canvas = FigureCanvasAgg(fig)
 
-        patches = [
-            Patch(
-                facecolor=(r, g, b),
-                edgecolor="#111111",
-                linewidth=0.8,
-                label=f"{_short_class_label(cname)} ({cname}, n={cnt})",
+        if kind == "class":
+            seen: dict[tuple[int, str], tuple[int, float, float, float]] = {}
+            for det in detections:
+                cid = int(det.get("class_id") or 0)
+                cname = str(det.get("class_name") or f"class_{cid}")
+                key = (cid, cname)
+                if key not in seen:
+                    bgr = OKABE_ITO_BGR[cid % len(OKABE_ITO_BGR)]
+                    seen[key] = (1, *_bgr_to_rgb01(bgr))
+                else:
+                    cnt, r, g, b = seen[key]
+                    seen[key] = (cnt + 1, r, g, b)
+
+            ax = fig.add_axes([0.02, 0.06, 0.96, 0.88])
+            ax.set_facecolor("#FFFFFF")
+            ax.axis("off")
+
+            patches = [
+                Patch(
+                    facecolor=(r, g, b),
+                    edgecolor="#111111",
+                    linewidth=1.0,
+                    label=f"{_short_class_label(cname)} ({cname}, n={cnt})",
+                )
+                for (_, cname), (cnt, r, g, b) in seen.items()
+            ]
+            ncols = min(max(len(patches), 1), 4)
+            leg = ax.legend(
+                handles=patches,
+                loc="center",
+                ncol=ncols,
+                frameon=False,
+                fontsize=label_fs,
+                handlelength=1.6,
+                columnspacing=1.5,
             )
-            for (_, cname), (cnt, r, g, b) in seen.items()
-        ]
-        ncols = min(max(len(patches), 1), 4)
-        leg = ax.legend(
-            handles=patches,
-            loc="center",
-            ncol=ncols,
-            frameon=False,
-            fontsize=9.5,
-            handlelength=1.4,
-            columnspacing=1.4,
-        )
-        for text in leg.get_texts():
-            text.set_color("#111111")
+            for text in leg.get_texts():
+                text.set_color("#111111")
 
-    elif kind in {"confidence", "spatial"}:
-        ax = fig.add_axes([0.08, 0.56, 0.84, 0.18])
-        cmap = matplotlib.colormaps.get_cmap(cmap_name)
-        if kind == "confidence":
-            vals = [float(d.get("confidence", 0.0)) for d in detections]
-            vmin, vmax = min(vals), max(vals)
-            if abs(vmax - vmin) < 1e-6:
+        elif kind in {"confidence", "spatial"}:
+            ax = fig.add_axes([0.06, 0.44, 0.88, 0.22])
+            cmap = matplotlib.colormaps.get_cmap(cmap_name)
+            if kind == "confidence":
+                vals = [float(d.get("confidence", 0.0)) for d in detections]
+                vmin, vmax = min(vals), max(vals)
+                if abs(vmax - vmin) < 1e-6:
+                    vmin, vmax = 0.0, 1.0
+                label = f"Confidence ({cmap_name})"
+            else:
                 vmin, vmax = 0.0, 1.0
-            label = f"Confidence ({cmap_name})"
+                label = f"Spatial position: Top-Left -> Bottom-Right ({cmap_name})"
+
+            sm = ScalarMappable(norm=Normalize(vmin=vmin, vmax=vmax), cmap=cmap)
+            cbar = fig.colorbar(sm, cax=ax, orientation="horizontal")
+            cbar.ax.set_title(label, color="#111111", fontsize=label_fs, fontweight="bold", pad=6)
+            cbar.ax.tick_params(colors="#111111", labelsize=tick_fs, length=4, width=1.0)
+            cbar.outline.set_edgecolor("#222222")
+            cbar.outline.set_linewidth(1.0)
         else:
-            vmin, vmax = 0.0, 1.0
-            label = f"Spatial position: Top-Left -> Bottom-Right ({cmap_name})"
+            return None
 
-        sm = ScalarMappable(norm=Normalize(vmin=vmin, vmax=vmax), cmap=cmap)
-        cbar = fig.colorbar(sm, cax=ax, orientation="horizontal")
-        cbar.set_label(label, color="#111111", fontsize=9.5, labelpad=4)
-        cbar.ax.tick_params(colors="#111111", labelsize=8.5)
-        cbar.outline.set_edgecolor("#333333")
-    else:
-        return None
+        canvas.draw()
+        buf = np.asarray(canvas.buffer_rgba())
 
-    canvas.draw()
-    buf = np.asarray(canvas.buffer_rgba())
     legend_bgr = cv2.cvtColor(buf, cv2.COLOR_RGBA2BGR)
     if legend_bgr.shape[1] != width_px:
         legend_bgr = cv2.resize(legend_bgr, (width_px, legend_bgr.shape[0]), interpolation=cv2.INTER_AREA)
