@@ -4,6 +4,7 @@ import shutil
 import zipfile
 import cv2
 import pandas as pd
+from tqdm.auto import tqdm
 
 from .deps import ensure_dependencies
 from .hf_loader import DEFAULT_REPOS, load_model_bundle, load_yolo, resolve_hf_token
@@ -35,7 +36,9 @@ class PipelineConfig:
     sahi_postprocess_match_threshold: float = 0.5
     viz_kind: str = "class"  # "class" | "confidence" | "spatial" | "unique"
     show_labels: bool = True
+    show_legend: bool = True
     viz_cmap: str = "viridis"
+    show_progress: bool = True
     hf_token: str | None = None
     repos: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_REPOS))
     preferred_files: dict[str, str] = field(default_factory=dict)
@@ -113,7 +116,14 @@ class BacterialPetriAnalysisPipeline:
         all_rows: list[dict] = []
         summary_rows: list[dict] = []
 
-        for img_path in image_files:
+        img_iter = tqdm(
+            image_files,
+            desc="Analyzing plates",
+            unit="img",
+            disable=not self.config.show_progress,
+        )
+
+        for img_path in img_iter:
             img_bgr = cv2.imread(str(img_path))
             if img_bgr is None:
                 continue
@@ -193,6 +203,7 @@ class BacterialPetriAnalysisPipeline:
                     prefix,
                     kind=self.config.viz_kind,
                     show_labels=self.config.show_labels,
+                    show_legend=self.config.show_legend,
                     cmap=self.config.viz_cmap,
                 )
 
@@ -216,6 +227,13 @@ class BacterialPetriAnalysisPipeline:
                 "target_objects": len(all_target_dets),
                 "output_dir": str(img_out_dir),
             })
+
+            if self.config.show_progress:
+                img_iter.set_postfix(
+                    file=img_path.name[:24],
+                    dishes=len(petri_dets),
+                    targets=len(all_target_dets),
+                )
 
         return PipelineResult(
             results_dir=results_dir,
