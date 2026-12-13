@@ -165,6 +165,7 @@ class BacterialPetriAnalysisPipeline:
     def _release_masks(dets: list[dict]) -> None:
         for det in dets:
             det.pop("mask", None)
+            det.pop("mask_crop", None)
 
     def run(self) -> PipelineResult:
         mode = self.config.mode.strip().lower()
