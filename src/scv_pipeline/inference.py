@@ -5,6 +5,8 @@ import cv2
 import numpy as np
 from sahi.predict import get_sliced_prediction
 
+from .descriptors import enrich_detections_with_phenotyping_descriptors
+
 if TYPE_CHECKING:
     from .facade import PipelineConfig
 
@@ -252,6 +254,13 @@ def run_downstream_on_region(
         del diff_res
     else:
         raise ValueError(f"Unsupported mode '{mode_str}'.")
+
+    enrich_detections_with_phenotyping_descriptors(
+        detections=dets,
+        region_bgr=region_bgr,
+        offset_x=offset_x,
+        offset_y=offset_y,
+    )
 
     for det in dets:
         if scale_val is not None and unit_label is not None:
