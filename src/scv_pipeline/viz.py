@@ -226,6 +226,46 @@ def _build_bottom_legend_bgr(
     return legend_bgr
 
 
+def _extract_local_mask(
+    det: dict[str, Any],
+    *,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    crop_offset_x: int,
+    crop_offset_y: int,
+    ch: int,
+    cw: int,
+) -> np.ndarray:
+    """Build a (ch, cw) uint8 mask from either det['mask_crop'] or det['mask']."""
+    local_mask = np.zeros((ch, cw), dtype=np.uint8)
+    mask_crop = det.get("mask_crop")
+
+    if mask_crop is not None:
+        m_arr = np.asarray(mask_crop, dtype=np.uint8)
+        if m_arr.size > 0 and x2 > x1 and y2 > y1:
+            mh, mw = m_arr.shape[:2]
+            paste_w = min(mw, x2 - x1)
+            paste_h = min(mh, y2 - y1)
+            if paste_w > 0 and paste_h > 0:
+                local_mask[y1 : y1 + paste_h, x1 : x1 + paste_w] = (
+                    m_arr[0:paste_h, 0:paste_w] > 0
+                ).astype(np.uint8)
+        return local_mask
+
+    full_m = det.get("mask")
+    if full_m is not None:
+        fy0, fx0 = crop_offset_y, crop_offset_x
+        fy1 = min(full_m.shape[0], fy0 + ch)
+        fx1 = min(full_m.shape[1], fx0 + cw)
+        if fy1 > fy0 and fx1 > fx0:
+            local_mask[0 : (fy1 - fy0), 0 : (fx1 - fx0)] = (
+                full_m[fy0:fy1, fx0:fx1] > 0
+            ).astype(np.uint8)
+    return local_mask
+
+
 def render_dish_visualizations(
     crop_bgr: np.ndarray,
     crop_offset_x: int,
@@ -272,13 +312,17 @@ def render_dish_visualizations(
             cmap_name=cmap,
         )
 
-        full_m = det["mask"]
-        fy0, fx0 = crop_offset_y, crop_offset_x
-        fy1 = min(full_m.shape[0], fy0 + ch)
-        fx1 = min(full_m.shape[1], fx0 + cw)
-        local_mask = np.zeros((ch, cw), dtype=np.uint8)
-        if fy1 > fy0 and fx1 > fx0:
-            local_mask[0 : (fy1 - fy0), 0 : (fx1 - fx0)] = full_m[fy0:fy1, fx0:fx1]
+        local_mask = _extract_local_mask(
+            det,
+            x1=x1,
+            y1=y1,
+            x2=x2,
+            y2=y2,
+            crop_offset_x=crop_offset_x,
+            crop_offset_y=crop_offset_y,
+            ch=ch,
+            cw=cw,
+        )
 
         mask_bool = local_mask > 0
         short_label = f"{_short_class_label(det.get('class_name'))}#{idx}"
