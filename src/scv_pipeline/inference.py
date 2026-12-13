@@ -15,21 +15,29 @@ def _build_record_from_mask_or_box(
     cls_id: int,
     cls_name: str,
     conf: float | None,
-    full_mask: np.ndarray,
-    has_nonempty_mask: bool,
+    region_mask: np.ndarray | None,
     fallback_bbox: tuple[float, float, float, float] | None,
     full_w: int,
     full_h: int,
     offset_x: int,
     offset_y: int,
 ) -> dict[str, Any] | None:
-    if has_nonempty_mask:
-        area_px = float(np.count_nonzero(full_mask))
+    if region_mask is not None and np.any(region_mask > 0):
+        bx, by, bw, bh = cv2.boundingRect((region_mask > 0).astype(np.uint8))
+        if bw <= 0 or bh <= 0:
+            return None
+        mask_crop = (region_mask[by : by + bh, bx : bx + bw] > 0).astype(np.uint8)
+        area_px = float(np.count_nonzero(mask_crop))
         if area_px <= 0:
             return None
         equiv_diam_px = float(2.0 * np.sqrt(area_px / np.pi))
-        bx, by, bw, bh = cv2.boundingRect(full_mask)
-        x1_f, y1_f, x2_f, y2_f = int(bx), int(by), int(bx + bw), int(by + bh)
+        x1_f = int(np.clip(bx + offset_x, 0, full_w))
+        y1_f = int(np.clip(by + offset_y, 0, full_h))
+        x2_f = int(np.clip(bx + bw + offset_x, 0, full_w))
+        y2_f = int(np.clip(by + bh + offset_y, 0, full_h))
+        if x2_f <= x1_f or y2_f <= y1_f:
+            return None
+        mask_crop = mask_crop[0 : (y2_f - y1_f), 0 : (x2_f - x1_f)]
     else:
         if fallback_bbox is None:
             return None
@@ -42,7 +50,7 @@ def _build_record_from_mask_or_box(
         bh = max(0, y2_f - y1_f)
         if bw == 0 or bh == 0:
             return None
-        full_mask[y1_f:y2_f, x1_f:x2_f] = 1
+        mask_crop = np.ones((bh, bw), dtype=np.uint8)
         mean_diam = 0.5 * (bw + bh)
         equiv_diam_px = float(mean_diam)
         area_px = float(np.pi * ((mean_diam / 2.0) ** 2))
@@ -58,7 +66,7 @@ def _build_record_from_mask_or_box(
         "bbox_y1": y1_f,
         "bbox_x2": x2_f,
         "bbox_y2": y2_f,
-        "mask": full_mask,
+        "mask_crop": mask_crop,
     }
 
 
@@ -70,7 +78,7 @@ def parse_ultralytics_detections(
     offset_x: int = 0,
     offset_y: int = 0,
 ) -> list[dict[str, Any]]:
-    """Convert Ultralytics Results into detection records with full-image masks & boxes."""
+    """Convert Ultralytics Results into detection records with tight bbox mask crops."""
     records: list[dict[str, Any]] = []
     if res is None:
         return records
@@ -107,20 +115,11 @@ def parse_ultralytics_detections(
         cls_name = str(names.get(cls_id, cls_id))
         conf = float(conf_arr[i]) if conf_arr[i] is not None else None
 
-        full_mask = np.zeros((full_h, full_w), dtype=np.uint8)
-        has_nonempty_mask = False
-
+        region_mask: np.ndarray | None = None
         if has_masks:
-            m_resized = (
+            region_mask = (
                 cv2.resize(raw_masks[i], (roi_w, roi_h), interpolation=cv2.INTER_NEAREST) > 0.5
             ).astype(np.uint8)
-            y0 = max(0, offset_y)
-            x0 = max(0, offset_x)
-            y1 = min(full_h, offset_y + roi_h)
-            x1 = min(full_w, offset_x + roi_w)
-            if y1 > y0 and x1 > x0:
-                full_mask[y0:y1, x0:x1] = m_resized[0 : (y1 - y0), 0 : (x1 - x0)]
-            has_nonempty_mask = bool(np.any(full_mask > 0))
 
         fallback_box = (
             tuple(float(v) for v in xyxy_arr[i])
@@ -133,8 +132,7 @@ def parse_ultralytics_detections(
             cls_id=cls_id,
             cls_name=cls_name,
             conf=conf,
-            full_mask=full_mask,
-            has_nonempty_mask=has_nonempty_mask,
+            region_mask=region_mask,
             fallback_bbox=fallback_box,
             full_w=full_w,
             full_h=full_h,
@@ -155,7 +153,7 @@ def parse_sahi_detections(
     offset_x: int = 0,
     offset_y: int = 0,
 ) -> list[dict[str, Any]]:
-    """Convert SAHI PredictionResult into detection records with full-image masks & boxes."""
+    """Convert SAHI PredictionResult into detection records with tight bbox mask crops."""
     records: list[dict[str, Any]] = []
     if sahi_res is None or not getattr(sahi_res, "object_prediction_list", None):
         return records
@@ -165,23 +163,12 @@ def parse_sahi_detections(
         cls_name = str(pred.category.name)
         conf = float(pred.score.value) if pred.score is not None else None
 
-        full_mask = np.zeros((full_h, full_w), dtype=np.uint8)
         seg_mask = (
             getattr(pred.mask, "bool_mask", None)
             if getattr(pred, "mask", None) is not None
             else None
         )
-        has_nonempty_mask = False
-
-        if seg_mask is not None and np.any(seg_mask):
-            mh, mw = seg_mask.shape[:2]
-            y0 = max(0, offset_y)
-            x0 = max(0, offset_x)
-            y1 = min(full_h, offset_y + mh)
-            x1 = min(full_w, offset_x + mw)
-            if y1 > y0 and x1 > x0:
-                full_mask[y0:y1, x0:x1] = seg_mask[0 : (y1 - y0), 0 : (x1 - x0)].astype(np.uint8)
-            has_nonempty_mask = bool(np.any(full_mask > 0))
+        region_mask = seg_mask.astype(np.uint8) if (seg_mask is not None and np.any(seg_mask)) else None
 
         bbox_xyxy = pred.bbox.to_xyxy() if getattr(pred, "bbox", None) is not None else None
         fallback_box = (
@@ -195,8 +182,7 @@ def parse_sahi_detections(
             cls_id=cls_id,
             cls_name=cls_name,
             conf=conf,
-            full_mask=full_mask,
-            has_nonempty_mask=has_nonempty_mask,
+            region_mask=region_mask,
             fallback_bbox=fallback_box,
             full_w=full_w,
             full_h=full_h,
@@ -246,6 +232,7 @@ def run_downstream_on_region(
             offset_x=offset_x,
             offset_y=offset_y,
         )
+        del sahi_res, region_rgb
     elif mode_str == "agar_diffusion":
         diff_res = disk_diffusion_model.predict(
             source=region_bgr,
@@ -262,6 +249,7 @@ def run_downstream_on_region(
             offset_x=offset_x,
             offset_y=offset_y,
         )
+        del diff_res
     else:
         raise ValueError(f"Unsupported mode '{mode_str}'.")
 
